@@ -1,0 +1,243 @@
+name: PulseX Build (Stage A)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Cleanup disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Add swap (full LTO link)
+        run: |
+          sudo fallocate -l 16G /swapfile2 || sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2
+          sudo swapon /swapfile2
+          free -h
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi zip python3
+
+      - name: Clone kernel (pinned Mayuresh @17 commit)
+        run: |
+          git clone https://github.com/mayuresh2543/kernel_xiaomi_stone kernel
+          cd kernel
+          git checkout d50eea096b2d582d8b044ffb4ff8a0674f5841d9
+          head -4 Makefile
+
+      - name: Clone BakaSU (pinned v4.2.0-rc3 commit)
+        run: |
+          git clone https://github.com/Baka-SU/BakaSU kernel/KernelSU
+          cd kernel/KernelSU
+          git checkout 239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb
+          test "$(git rev-parse HEAD)" = "239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb"
+
+      - name: Integrate BakaSU (setup.sh effects, done manually)
+        run: |
+          cd kernel
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          grep -q kernelsu drivers/Makefile || \
+            printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
+            sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -n kernelsu drivers/Makefile drivers/Kconfig
+
+      - name: Apply manual hooks + SELinux de-static
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import pathlib, sys
+          def patch(path, old, new, count=1):
+              p = pathlib.Path(path); s = p.read_text()
+              n = s.count(old)
+              if n != count:
+                  print(f"FAIL {path}: anchor found {n}x, expected {count}x:\n{old[:120]}")
+                  sys.exit(1)
+              p.write_text(s.replace(old, new))
+              print(f"OK {path}")
+
+          # ---- fs/stat.c ----
+          patch("fs/stat.c",
+          "#if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)\nSYSCALL_DEFINE4(newfstatat,",
+          """#ifdef CONFIG_KSU_MANUAL_HOOK
+          __attribute__((hot))
+          extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
+          extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);
+          #if defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_COMPAT_STAT64)
+          extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
+          #endif
+          #endif
+
+          #if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)
+          SYSCALL_DEFINE4(newfstatat,""")
+          patch("fs/stat.c",
+          "\tstruct kstat stat;\n\tint error;\n\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat(&stat, statbuf);",
+          "\tstruct kstat stat;\n\tint error;\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_stat(&dfd, &filename, &flag);\n#endif\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat(&stat, statbuf);")
+          patch("fs/stat.c",
+          "\tstruct kstat stat;\n\tint error;\n\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat64(&stat, statbuf);",
+          "\tstruct kstat stat;\n\tint error;\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_stat(&dfd, &filename, &flag);\n#endif\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat64(&stat, statbuf);")
+          patch("fs/stat.c",
+          "\tif (!error)\n\t\terror = cp_new_stat(&stat, statbuf);\n\n\treturn error;",
+          "\tif (!error)\n\t\terror = cp_new_stat(&stat, statbuf);\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_newfstat_ret(&fd, &statbuf);\n#endif\n\treturn error;")
+          patch("fs/stat.c",
+          "\tif (!error)\n\t\terror = cp_new_stat64(&stat, statbuf);\n\n\treturn error;",
+          "\tif (!error)\n\t\terror = cp_new_stat64(&stat, statbuf);\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_fstat64_ret(&fd, &statbuf);\n#endif\n\treturn error;")
+
+          # ---- fs/exec.c (hook the do_execveat_common wrapper) ----
+          patch("fs/exec.c",
+          "static int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);\n}",
+          """#ifdef CONFIG_KSU_MANUAL_HOOK
+          __attribute__((hot))
+          extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+          __attribute__((hot))
+          extern int ksu_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
+          #endif
+
+          static int do_execveat_common(int fd, struct filename *filename,
+          			      struct user_arg_ptr argv,
+          			      struct user_arg_ptr envp,
+          			      int flags)
+          {
+          #ifdef CONFIG_KSU_MANUAL_HOOK
+          	int retval;
+          	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+          	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
+          	ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval);
+          	return retval;
+          #else
+          	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
+          #endif
+          }""")
+
+          # ---- fs/open.c ----
+          patch("fs/open.c",
+          "SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)\n{\n\treturn do_faccessat(dfd, filename, mode);",
+          """#ifdef CONFIG_KSU_MANUAL_HOOK
+          __attribute__((hot))
+          extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
+          #endif
+
+          SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
+          {
+          #ifdef CONFIG_KSU_MANUAL_HOOK
+          	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+          #endif
+          	return do_faccessat(dfd, filename, mode);""")
+
+          # ---- kernel/reboot.c ----
+          patch("kernel/reboot.c",
+          "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n\tstruct pid_namespace *pid_ns = task_active_pid_ns(current);",
+          """#ifdef CONFIG_KSU_MANUAL_HOOK
+          extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
+          #endif
+
+          SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+          		void __user *, arg)
+          {
+          #ifdef CONFIG_KSU_MANUAL_HOOK
+          	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+          #endif
+          	struct pid_namespace *pid_ns = task_active_pid_ns(current);""")
+
+          # ---- SELinux de-static (KALLSYMS_ALL is off) ----
+          patch("security/selinux/selinuxfs.c",
+                "static ssize_t (*const write_op[])",
+                "ssize_t (*const write_op[])")
+          patch("security/selinux/selinuxfs.c",
+                "static const struct file_operations sel_handle_status_ops",
+                "const struct file_operations sel_handle_status_ops")
+          patch("security/selinux/hooks.c",
+                "static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);",
+                "int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);")
+          patch("security/selinux/hooks.c",
+                "static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)\n{",
+                "int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)\n{")
+          patch("security/selinux/hooks.c",
+                "static int selinux_inode_setxattr(struct dentry *dentry, const char *name,",
+                "int selinux_inode_setxattr(struct dentry *dentry, const char *name,")
+          patch("security/selinux/ss/services.c",
+                "static void security_dump_masked_av(struct policydb *policydb,",
+                "void security_dump_masked_av(struct policydb *policydb,")
+          patch("security/selinux/ss/services.c",
+                "static void context_struct_compute_av(struct policydb *policydb,",
+                "void context_struct_compute_av(struct policydb *policydb,", count=2)
+          print("ALL PATCHES OK")
+          PYEOF
+
+      - name: Defconfig (KSU + localversion)
+        run: |
+          cd kernel
+          sed -i 's/CONFIG_LOCALVERSION="-Vertex-Awakened"/CONFIG_LOCALVERSION="-PulseX"/' \
+            arch/arm64/configs/stone_defconfig
+          cat >> arch/arm64/configs/stone_defconfig <<'EOF'
+          CONFIG_KSU=y
+          CONFIG_KSU_MANUAL_HOOK=y
+          EOF
+          grep -E 'CONFIG_(LOCALVERSION|KSU)' arch/arm64/configs/stone_defconfig
+
+      - name: Get clang-r596125 (sparse)
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            clang-prebuilt
+          cd clang-prebuilt
+          git sparse-checkout set clang-r596125
+          ls clang-r596125/bin/clang
+          du -sh clang-r596125
+
+      - name: Build kernel
+        run: |
+          export PATH="$PWD/clang-prebuilt/clang-r596125/bin:$PATH"
+          cd kernel
+          make O=out ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            stone_defconfig
+          grep -E 'CONFIG_(KSU|KSU_MANUAL_HOOK|LOCALVERSION)=' out/.config
+          make O=out ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            -j4 Image dtbo.img
+          ls -lh out/arch/arm64/boot/Image out/arch/arm64/boot/dtbo.img
+
+      - name: Package AnyKernel3
+        run: |
+          git clone https://github.com/osm0sis/AnyKernel3 ak3
+          cd ak3
+          git checkout 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          rm -rf .git
+          sed -i \
+            -e 's|^kernel.string=.*|kernel.string=PulseX by @Parvez52|' \
+            -e 's|^device.name1=.*|device.name1=stone|' \
+            -e 's|^device.name2=.*|device.name2=sunstone|' \
+            -e 's|^device.name3=.*|device.name3=moonstone|' \
+            -e 's|^device.name4=.*|device.name4=|' \
+            -e 's|^BLOCK=.*;|BLOCK=boot;|' \
+            -e 's|^IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=1;|' \
+            anykernel.sh
+          grep -E 'kernel.string|device.name|BLOCK=|IS_SLOT' anykernel.sh
+          cp ../kernel/out/arch/arm64/boot/Image .
+          cp ../kernel/out/arch/arm64/boot/dtbo.img .
+          ZIP="PulseX-stone-BakaSU-$(date +%Y%m%d).zip"
+          zip -r9 "../$ZIP" . -x '*.zip'
+          cd ..
+          ls -lh "$ZIP" && md5sum "$ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseX-StageA
+          path: ${{ env.ZIP }}
