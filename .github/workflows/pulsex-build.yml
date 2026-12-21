@@ -32,9 +32,12 @@ jobs:
 
       - name: Clone kernel (pinned Mayuresh @17 commit)
         run: |
-          git clone https://github.com/mayuresh2543/kernel_xiaomi_stone kernel
+          mkdir kernel
           cd kernel
-          git checkout d50eea096b2d582d8b044ffb4ff8a0674f5841d9
+          git init -q
+          git fetch --depth=1 https://github.com/mayuresh2543/kernel_xiaomi_stone d50eea096b2d582d8b044ffb4ff8a0674f5841d9
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "d50eea096b2d582d8b044ffb4ff8a0674f5841d9"
           head -4 Makefile
 
       - name: Clone BakaSU (pinned v4.2.0-rc3 commit)
