@@ -57,9 +57,13 @@ jobs:
             sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -n kernelsu drivers/Makefile drivers/Kconfig
 
-      - name: Apply manual hooks + SELinux de-static
+      - name: Apply SUSFS v2.4.0 backport patch
         run: |
           cd kernel
+          curl -fsSL -o /tmp/susfs-v2.4.0-backport-5.4.patch https://raw.githubusercontent.com/masudparvez520/PulseX_stone/main/patches/susfs-v2.4.0-backport-5.4.patch
+          git apply --check /tmp/susfs-v2.4.0-backport-5.4.patch
+          git apply /tmp/susfs-v2.4.0-backport-5.4.patch
+          grep -rn "SUSFS_VERSION" include/linux/susfs.h
           python3 - <<'PYEOF'
           import pathlib, sys
           def patch(path, old, new, count=1):
@@ -70,90 +74,6 @@ jobs:
                   sys.exit(1)
               p.write_text(s.replace(old, new))
               print(f"OK {path}")
-
-          # ---- fs/stat.c ----
-          patch("fs/stat.c",
-          "#if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)\nSYSCALL_DEFINE4(newfstatat,",
-          """#ifdef CONFIG_KSU_MANUAL_HOOK
-          __attribute__((hot))
-          extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
-          extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);
-          #if defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_COMPAT_STAT64)
-          extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
-          #endif
-          #endif
-
-          #if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)
-          SYSCALL_DEFINE4(newfstatat,""")
-          patch("fs/stat.c",
-          "\tstruct kstat stat;\n\tint error;\n\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat(&stat, statbuf);",
-          "\tstruct kstat stat;\n\tint error;\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_stat(&dfd, &filename, &flag);\n#endif\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat(&stat, statbuf);")
-          patch("fs/stat.c",
-          "\tstruct kstat stat;\n\tint error;\n\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat64(&stat, statbuf);",
-          "\tstruct kstat stat;\n\tint error;\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_stat(&dfd, &filename, &flag);\n#endif\n\terror = vfs_fstatat(dfd, filename, &stat, flag);\n\tif (error)\n\t\treturn error;\n\treturn cp_new_stat64(&stat, statbuf);")
-          patch("fs/stat.c",
-          "\tif (!error)\n\t\terror = cp_new_stat(&stat, statbuf);\n\n\treturn error;",
-          "\tif (!error)\n\t\terror = cp_new_stat(&stat, statbuf);\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_newfstat_ret(&fd, &statbuf);\n#endif\n\treturn error;")
-          patch("fs/stat.c",
-          "SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)\n{\n\tstruct kstat stat;\n\tint error = vfs_fstat(fd, &stat);\n\n\tif (!error)\n\t\terror = cp_new_stat64(&stat, statbuf);\n\n\treturn error;\n}",
-          "SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)\n{\n\tstruct kstat stat;\n\tint error = vfs_fstat(fd, &stat);\n\n\tif (!error)\n\t\terror = cp_new_stat64(&stat, statbuf);\n\n#ifdef CONFIG_KSU_MANUAL_HOOK\n\tksu_handle_fstat64_ret(&fd, &statbuf);\n#endif\n\treturn error;\n}")
-
-          # ---- fs/exec.c (hook the do_execveat_common wrapper) ----
-          patch("fs/exec.c",
-          "static int do_execveat_common(int fd, struct filename *filename,\n\t\t\t      struct user_arg_ptr argv,\n\t\t\t      struct user_arg_ptr envp,\n\t\t\t      int flags)\n{\n\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);\n}",
-          """#ifdef CONFIG_KSU_MANUAL_HOOK
-          __attribute__((hot))
-          extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
-          __attribute__((hot))
-          extern int ksu_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
-          #endif
-
-          static int do_execveat_common(int fd, struct filename *filename,
-          			      struct user_arg_ptr argv,
-          			      struct user_arg_ptr envp,
-          			      int flags)
-          {
-          #ifdef CONFIG_KSU_MANUAL_HOOK
-          	int retval;
-          	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
-          	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
-          	ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval);
-          	return retval;
-          #else
-          	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
-          #endif
-          }""")
-
-          # ---- fs/open.c ----
-          patch("fs/open.c",
-          "SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)\n{\n\treturn do_faccessat(dfd, filename, mode);",
-          """#ifdef CONFIG_KSU_MANUAL_HOOK
-          __attribute__((hot))
-          extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
-          #endif
-
-          SYSCALL_DEFINE3(faccessat, int, dfd, const char __user *, filename, int, mode)
-          {
-          #ifdef CONFIG_KSU_MANUAL_HOOK
-          	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
-          #endif
-          	return do_faccessat(dfd, filename, mode);""")
-
-          # ---- kernel/reboot.c ----
-          patch("kernel/reboot.c",
-          "SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,\n\t\tvoid __user *, arg)\n{\n\tstruct pid_namespace *pid_ns = task_active_pid_ns(current);",
-          """#ifdef CONFIG_KSU_MANUAL_HOOK
-          extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
-          #endif
-
-          SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
-          		void __user *, arg)
-          {
-          #ifdef CONFIG_KSU_MANUAL_HOOK
-          	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
-          #endif
-          	struct pid_namespace *pid_ns = task_active_pid_ns(current);""")
-
           # ---- SELinux de-static (KALLSYMS_ALL is off) ----
           patch("security/selinux/selinuxfs.c",
                 "static ssize_t (*const write_op[])",
@@ -186,7 +106,7 @@ jobs:
             arch/arm64/configs/stone_defconfig
           cat >> arch/arm64/configs/stone_defconfig <<'EOF'
           CONFIG_KSU=y
-          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KSU_SUSFS=y
           EOF
           grep -E 'CONFIG_(LOCALVERSION|KSU)' arch/arm64/configs/stone_defconfig
 
@@ -208,7 +128,8 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             stone_defconfig
-          grep -E 'CONFIG_(KSU|KSU_MANUAL_HOOK|LOCALVERSION)=' out/.config
+          grep -q '^CONFIG_KSU_SUSFS=y' out/.config
+          grep -E 'CONFIG_(KSU|KSU_SUSFS|LOCALVERSION)=' out/.config
           make O=out ARCH=arm64 LLVM=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
@@ -244,9 +165,10 @@ jobs:
         with:
           name: PulseX-StageB
           path: ${{ env.ZIP }}
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-            TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
-            gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "PulseX $TAG" --notes "PulseX kernel for stone (sunstone/moonstone) by @Parvez52. BakaSU built-in, Leica Portrait fix included. Flash the ZIP in recovery. Keep a boot backup before flashing."
+          TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "PulseX $TAG" --notes "PulseX kernel for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0, Leica Portrait fix included. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
