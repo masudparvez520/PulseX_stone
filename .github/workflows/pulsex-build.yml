@@ -1,4 +1,4 @@
-name: PulseX Build (Stage A)
+name: PulseX Build (Stage B)
 
 on:
   workflow_dispatch:
@@ -179,6 +179,36 @@ jobs:
           print("ALL PATCHES OK")
           PYEOF
 
+      - name: Apply Leica Portrait fix
+        working-directory: kernel
+        run: |
+          python3 - <<'PYEOF2'
+          import pathlib, sys
+          def patch(path, old, new):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              n = s.count(old)
+              if n != 1:
+                  print(f"FAIL {path}: anchor found {n}x, expected 1x")
+                  sys.exit(1)
+              p.write_text(s.replace(old, new))
+              print(f"OK {path}")
+          blk = "\tqcom,cam-res-mgr {\n\t\tgpios-shared = <393 406 407>;\n\t};\n"
+          patch("arch/arm64/boot/dts/vendor/xiaomi/moonstone-camera.dts",
+          "&soc {\n\tcam_vaf_ldo:",
+          "&soc {\n" + blk + "};\n\n&soc {\n\tcam_vaf_ldo:")
+          patch("arch/arm64/boot/dts/vendor/xiaomi/moonstone-overlay.dts",
+          "&soc {\n};",
+          "&soc {\n" + blk + "};")
+          patch("arch/arm64/boot/dts/vendor/xiaomi/sunstone-overlay.dts",
+          "&soc {\n};",
+          "&soc {\n" + blk + "};")
+          patch("techpack/camera/drivers/cam_sensor_module/cam_sensor_utils/cam_sensor_util.c",
+          "\t\t\tif (no_gpio) {",
+          "\t\t\tif (no_gpio && no_gpio != -EBUSY) {")
+          print("PORTRAIT PATCH OK")
+          PYEOF2
+
       - name: Defconfig (KSU + localversion)
         run: |
           cd kernel
@@ -242,5 +272,5 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PulseX-StageA
+          name: PulseX-StageB
           path: ${{ env.ZIP }}
