@@ -40,12 +40,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "4a43685548d86f7cb1eef01f2446191cb05d8312"
           head -4 Makefile
 
-      - name: Clone BakaSU (pinned v4.2.0-rc3 commit)
+      - name: Clone BakaSU (pinned v1.0.0 commit)
         run: |
           git clone https://github.com/Baka-SU/BakaSU kernel/KernelSU
           cd kernel/KernelSU
-          git checkout 239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb
-          test "$(git rev-parse HEAD)" = "239e1e8871b8fcd51a6e5b3002e0ba522fdd99fb"
+          git checkout 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
+          test "$(git rev-parse HEAD)" = "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac"
 
       - name: Integrate BakaSU (setup.sh effects, done manually)
         run: |
