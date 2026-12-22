@@ -2018,10 +2018,10 @@ index 07a3b5baa..fd726b5ff 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index 298eb7766..eca704c01 100644
+index 298eb7766..beaa5f3ae 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
-@@ -17,10 +17,25 @@
+@@ -17,10 +17,27 @@
  #include <linux/syscalls.h>
  #include <linux/pagemap.h>
  #include <linux/compat.h>
@@ -2040,6 +2040,8 @@ index 298eb7766..eca704c01 100644
 +extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
 +#endif // #ifdef CONFIG_KSU_SUSFS
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++extern int filename_lookup(int dfd, struct filename *name, unsigned flags,
++			   struct path *path, struct path *root);
 +extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
 +extern void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode, struct kstat *stat, u32 result_mask);
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
@@ -2047,7 +2049,7 @@ index 298eb7766..eca704c01 100644
  /**
   * generic_fillattr - Fill in the basic attributes from the inode struct
   * @inode: Inode to use as the source
-@@ -77,9 +92,51 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+@@ -77,9 +94,49 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
  	if (IS_AUTOMOUNT(inode))
  		stat->attributes |= STATX_ATTR_AUTOMOUNT;
  
@@ -2056,10 +2058,8 @@ index 298eb7766..eca704c01 100644
 +		bool is_fuse = false;
 +		if (susfs_is_inode_sus_kstat(d_backing_inode(path->dentry), &is_fuse)) {
 +			if (!is_fuse) {
-+				stat->mnt_id = real_mount(path->mnt)->mnt_id;
 +				stat->result_mask |= STATX_SUS_KSTAT;
 +			}
-+			stat->mnt_id = real_mount(path->mnt)->mnt_id;
 +			stat->result_mask |= STATX_SUS_KSTAT_FUSE;
 +		}
 +	}
@@ -2311,10 +2311,10 @@ index 8edf44a2d..0a20967d1 100644
  	 * Always return at least 1 from get_anon_bdev.
 diff --git a/fs/susfs.c b/fs/susfs.c
 new file mode 100644
-index 000000000..601426e69
+index 000000000..4366657af
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,2559 @@
+@@ -0,0 +1,2561 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -4764,9 +4764,11 @@ index 000000000..601426e69
 + * synchronize_srcu on the same SRCU struct, causing a permanent deadlock).
 + * Cleanup is deferred to a delayed_work that runs outside the SRCU context.
 + */
-+static int susfs_handle_sdcard_inode_event(struct fsnotify_mark *mark, u32 mask,
-+											struct inode *inode, struct inode *dir,
-+											const struct qstr *file_name, u32 cookie)
++static int susfs_handle_sdcard_inode_event(struct fsnotify_group *group,
++											struct inode *inode, u32 mask,
++											const void *data, int data_type,
++											const struct qstr *file_name, u32 cookie,
++											struct fsnotify_iter_info *iter_info)
 +{
 +	if (!file_name || file_name->len != 7 ||
 +	    memcmp(file_name->name, "Android", 7))
@@ -4782,7 +4784,7 @@ index 000000000..601426e69
 +}
 +
 +static const struct fsnotify_ops fsnotify_ops = {
-+	.handle_inode_event = susfs_handle_sdcard_inode_event,
++	.handle_event = susfs_handle_sdcard_inode_event,
 +};
 +
 +static int add_mark_on_inode(struct inode *inode, u32 mask,
@@ -5143,10 +5145,10 @@ index 000000000..a58550de9
 +#endif
 diff --git a/include/linux/susfs_def.h b/include/linux/susfs_def.h
 new file mode 100644
-index 000000000..dab60eba2
+index 000000000..243563106
 --- /dev/null
 +++ b/include/linux/susfs_def.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,174 @@
 +#ifndef KSU_SUSFS_DEF_H
 +#define KSU_SUSFS_DEF_H
 +
@@ -5154,6 +5156,8 @@ index 000000000..dab60eba2
 +#include <linux/bitops.h>
 +#include <linux/bitmap.h>
 +#include <linux/string.h>
++#include <linux/cred.h>
++#include <linux/sched.h>
 +
 +/********/
 +/* ENUM */
@@ -6737,9 +6741,36 @@ index ee2bcca11..f2bf8a3bf 100644
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 2d41602b6..3025839a7 100644
+index 2d41602b6..f956f2223 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
+@@ -91,7 +91,7 @@ static int context_struct_to_string(struct policydb *policydb,
+ 				    char **scontext,
+ 				    u32 *scontext_len);
+ 
+-static void context_struct_compute_av(struct policydb *policydb,
++void context_struct_compute_av(struct policydb *policydb,
+ 				      struct context *scontext,
+ 				      struct context *tcontext,
+ 				      u16 tclass,
+@@ -450,7 +450,7 @@ static int dump_masked_av_helper(void *k, void *d, void *args)
+ 	return 0;
+ }
+ 
+-static void security_dump_masked_av(struct policydb *policydb,
++void security_dump_masked_av(struct policydb *policydb,
+ 				    struct context *scontext,
+ 				    struct context *tcontext,
+ 				    u16 tclass,
+@@ -610,7 +610,7 @@ void services_compute_xperms_drivers(
+  * Compute access vectors and extended permissions based on a context
+  * structure pair for the permissions in a particular class.
+  */
+-static void context_struct_compute_av(struct policydb *policydb,
++void context_struct_compute_av(struct policydb *policydb,
+ 				      struct context *scontext,
+ 				      struct context *tcontext,
+ 				      u16 tclass,
 @@ -1968,6 +1968,13 @@ static inline int convert_context_handle_invalid_context(
  	return 0;
  }
@@ -6782,7 +6813,7 @@ index 2d41602b6..3025839a7 100644
  	rc = 0;
  out:
  	write_unlock_irq(&state->ss->policy_rwlock);
-@@ -3808,3 +3825,252 @@ int security_read_policy(struct selinux_state *state,
+@@ -3808,3 +3825,238 @@ int security_read_policy(struct selinux_state *state,
  	return 0;
  
  }
@@ -6817,7 +6848,7 @@ index 2d41602b6..3025839a7 100644
 +
 +	*p++ = 0;
 +
-+	usrdatum = symtab_search(&pol->p_users, scontextp);
++	usrdatum = hashtab_search(pol->p_users.table, scontextp);
 +	if (!usrdatum)
 +		goto out;
 +
@@ -6833,7 +6864,7 @@ index 2d41602b6..3025839a7 100644
 +
 +	*p++ = 0;
 +
-+	role = symtab_search(&pol->p_roles, scontextp);
++	role = hashtab_search(pol->p_roles.table, scontextp);
 +	if (!role)
 +		goto out;
 +	ctx->role = role->value;
@@ -6845,7 +6876,7 @@ index 2d41602b6..3025839a7 100644
 +	oldc = *p;
 +	*p++ = 0;
 +
-+	typdatum = symtab_search(&pol->p_types, scontextp);
++	typdatum = hashtab_search(pol->p_types.table, scontextp);
 +
 +	if (typdatum && !typdatum->attribute) {
 +		if (likely(susfs_is_sus_type_rcu(typdatum->value)))
@@ -6878,7 +6909,6 @@ index 2d41602b6..3025839a7 100644
 +					u32 *sid, u32 def_sid, gfp_t gfp_flags,
 +					int force)
 +{
-+	struct selinux_policy *policy;
 +	struct policydb *policydb;
 +	struct sidtab *sidtab;
 +	char *scontext2, *str = NULL;
@@ -6917,11 +6947,9 @@ index 2d41602b6..3025839a7 100644
 +		if (!str)
 +			goto out;
 +	}
-+retry:
-+	rcu_read_lock();
-+	policy = rcu_dereference(state->policy);
-+	policydb = &policy->policydb;
-+	sidtab = policy->sidtab;
++	read_lock(&state->ss->policy_rwlock);
++	policydb = &state->ss->policydb;
++	sidtab = state->ss->sidtab;
 +	rc = susfs_string_to_context_struct(policydb, sidtab, scontext2,
 +				      &context, def_sid);
 +	if (rc == -EINVAL && force) {
@@ -6930,19 +6958,10 @@ index 2d41602b6..3025839a7 100644
 +		str = NULL;
 +	} else if (rc)
 +		goto out_unlock;
-+	rc = sidtab_context_to_sid(sidtab, &context, sid);
-+	if (rc == -ESTALE) {
-+		rcu_read_unlock();
-+		if (context.str) {
-+			str = context.str;
-+			context.str = NULL;
-+		}
-+		context_destroy(&context);
-+		goto retry;
-+	}
++	rc = context_struct_to_sid(state, &context, sid);
 +	context_destroy(&context);
 +out_unlock:
-+	rcu_read_unlock();
++	read_unlock(&state->ss->policy_rwlock);
 +out:
 +	kfree(scontext2);
 +	kfree(str);
@@ -6986,19 +7005,17 @@ index 2d41602b6..3025839a7 100644
 +			      u16 tclass,
 +			      struct av_decision *avd)
 +{
-+	struct selinux_policy *policy;
 +	struct policydb *policydb;
 +	struct sidtab *sidtab;
 +	struct context *scontext = NULL, *tcontext = NULL;
 +
-+	rcu_read_lock();
-+	policy = rcu_dereference(state->policy);
-+	avd_init(policy, avd);
++	read_lock(&state->ss->policy_rwlock);
++	avd_init(state, avd);
 +	if (!selinux_initialized(state))
 +		goto allow;
 +
-+	policydb = &policy->policydb;
-+	sidtab = policy->sidtab;
++	policydb = &state->ss->policydb;
++	sidtab = state->ss->sidtab;
 +
 +	scontext = sidtab_search(sidtab, ssid);
 +	if (!scontext) {
@@ -7028,7 +7045,7 @@ index 2d41602b6..3025839a7 100644
 +				  NULL);
 +	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass, &avd->allowed);
 + out:
-+	rcu_read_unlock();
++	read_unlock(&state->ss->policy_rwlock);
 +	return;
 +allow:
 +	avd->allowed = 0xffffffff;
