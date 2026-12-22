@@ -274,3 +274,9 @@ jobs:
         with:
           name: PulseX-StageB
           path: ${{ env.ZIP }}
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+        TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "PulseX $TAG" --notes "PulseX kernel for stone (sunstone/moonstone) by @Parvez52. BakaSU built-in, Leica Portrait fix included. Flash the ZIP in recovery. Keep a boot backup before flashing."
