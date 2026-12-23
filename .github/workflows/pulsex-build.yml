@@ -134,7 +134,7 @@ jobs:
           p = pathlib.Path('kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c')
           assert p.is_file(), f'Missing {p}'
           lines = p.read_text().splitlines(True)
-                    hits = [i for i, line in enumerate(lines) if 'cam_res->dt.num_shared_pctrl_gpio' in line]
+                hits = [i for i, line in enumerate(lines) if 'cam_res->dt.num_shared_pctrl_gpio' in line]
           assert len(hits) == 1, f'Expected exactly 1 gpios-shared anchor, found {len(hits)}'
           i = hits[0]
           j = i - 2
@@ -143,7 +143,7 @@ jobs:
           t = chr(9)
           new = [t + 'cam_res->dt.shared_gpio[0] = 393;', t + 'cam_res->dt.shared_gpio[1] = 406;', t + 'cam_res->dt.shared_gpio[2] = 407;', t + 'cam_res->dt.num_shared_gpio = 3;', t + 'cam_res->dt.num_shared_pctrl_gpio = 0;', t + 'CAM_INFO(CAM_RES, "PulseX forced gpios-shared 393,406,407, num_shared_pctrl_gpio=0");']
           out = ''.join(lines[:i]) + chr(10).join(new) + chr(10) + ''.join(lines[j + 2:])
-          for token in ('dt->shared_gpio[0] = 393;', 'dt->shared_gpio[1] = 406;', 'dt->shared_gpio[2] = 407;', 'dt->num_shared_gpio = 3;'):
+          for token in ('dt.shared_gpio[0] = 393;', 'dt.shared_gpio[1] = 406;', 'dt.shared_gpio[2] = 407;', 'dt.num_shared_gpio = 3;'):
               assert token in out, f'Missing patched token: {token}'
           p.write_text(out)
           print('Patched camera force 393,406,407 pctrl=0 after DT parse')
