@@ -137,12 +137,12 @@ jobs:
           hits = [i for i, line in enumerate(lines) if 'cam_res->dt.num_shared_pctrl_gpio' in line]
           assert len(hits) == 1, f'Expected exactly 1 gpios-shared anchor, found {len(hits)}'
           i = hits[0]
-          j = i - 2
-          assert j == i - 2
-          assert lines[j + 1].strip() == '}', 'gpios-shared anchor closing brace not found'
+          j = i - 1
+          while j >= 0 and not lines[j].strip(): j -= 1
+          assert j >= 0 and lines[j].strip() == '}', 'gpios-shared anchor closing brace not found'
           t = chr(9)
           new = [t + 'cam_res->dt.shared_gpio[0] = 393;', t + 'cam_res->dt.shared_gpio[1] = 406;', t + 'cam_res->dt.shared_gpio[2] = 407;', t + 'cam_res->dt.num_shared_gpio = 3;', t + 'cam_res->dt.num_shared_pctrl_gpio = 0;', t + 'CAM_INFO(CAM_RES, "PulseX forced gpios-shared 393,406,407, num_shared_pctrl_gpio=0");']
-          out = ''.join(lines[:i]) + chr(10).join(new) + chr(10) + ''.join(lines[j + 2:])
+          out = ''.join(lines[:i]) + chr(10).join(new) + chr(10) + ''.join(lines[i:])
           for token in ('dt.shared_gpio[0] = 393;', 'dt.shared_gpio[1] = 406;', 'dt.shared_gpio[2] = 407;', 'dt.num_shared_gpio = 3;'):
               assert token in out, f'Missing patched token: {token}'
           p.write_text(out)
