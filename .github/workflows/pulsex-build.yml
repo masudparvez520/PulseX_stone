@@ -148,7 +148,7 @@ jobs:
           p.write_text(out)
           print('Patched camera force 393,406,407 pctrl=0 after DT parse')
           PY
-        grep -n -A8 -B2 'PulseX forced' kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+          grep -n -A8 -B2 'PulseX forced' kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
 
       - name: Build kernel
         run: |
