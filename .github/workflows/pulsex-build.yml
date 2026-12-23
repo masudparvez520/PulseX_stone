@@ -57,6 +57,13 @@ jobs:
             sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -n kernelsu drivers/Makefile drivers/Kconfig
 
+      - name: Set BakaSU kernel_umount default OFF
+        working-directory: kernel
+        run: |
+          f=drivers/kernelsu/feature/kernel_umount.c
+          test "$(grep -c 'static bool ksu_kernel_umount_enabled = true;' "$f")" = 1
+          sed -i 's/static bool ksu_kernel_umount_enabled = true;/static bool ksu_kernel_umount_enabled = false;/' "$f"
+          grep -Fx 'static bool ksu_kernel_umount_enabled = false;' "$f"
       - name: Apply SUSFS v2.4.0 backport patch
         run: |
           cd kernel
