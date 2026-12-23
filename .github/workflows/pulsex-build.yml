@@ -120,6 +120,29 @@ jobs:
           ls clang-r596125/bin/clang
           du -sh clang-r596125
 
+      - name: Patch camera shared GPIOs default
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c')
+          assert p.is_file(), f'Missing {p}'
+          lines = p.read_text().splitlines(True)
+          hits = [i for i, line in enumerate(lines) if 'if (dt->num_shared_gpio <= 0)' in line]
+          assert len(hits) == 1, f'Expected exactly 1 gpios-shared anchor, found {len(hits)}'
+          i = hits[0]
+          j = next((k for k in range(i, min(i + 8, len(lines))) if 'return -ENODEV;' in lines[k]), None)
+          assert j is not None, 'gpios-shared anchor has no return -ENODEV nearby'
+          assert lines[j + 1].strip() == '}', 'gpios-shared anchor closing brace not found'
+          t = chr(9)
+          new = [t + 'if (dt->num_shared_gpio <= 0) {', t * 2 + '/* PulseX: stock DT may omit gpios-shared; use camera defaults. */', t * 2 + 'dt->shared_gpio[0] = 393;', t * 2 + 'dt->shared_gpio[1] = 406;', t * 2 + 'dt->shared_gpio[2] = 407;', t * 2 + 'dt->num_shared_gpio = 3;', t * 2 + 'CAM_INFO(CAM_RES, "PulseX: gpios-shared missing, using defaults 393,406,407");', t * 2 + 'return 0;', t + '}']
+          out = ''.join(lines[:i]) + chr(10).join(new) + chr(10) + ''.join(lines[j + 2:])
+          for token in ('dt->shared_gpio[0] = 393;', 'dt->shared_gpio[1] = 406;', 'dt->shared_gpio[2] = 407;', 'dt->num_shared_gpio = 3;'):
+              assert token in out, f'Missing patched token: {token}'
+          p.write_text(out)
+          print(f'Patched {p}: gpios-shared missing defaults to 393,406,407')
+          PY
+          grep -n -A8 -B2 'PulseX: gpios-shared' kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+
       - name: Build kernel
         run: |
           export PATH="$PWD/clang-prebuilt/clang-r596125/bin:$PATH"
@@ -153,7 +176,7 @@ jobs:
             anykernel.sh
           grep -E 'kernel.string|device.name|BLOCK=|IS_SLOT' anykernel.sh
           cp ../kernel/out/arch/arm64/boot/Image .
-          cp ../kernel/out/arch/arm64/boot/dtbo.img .
+          rm -f dtbo.img  # boot-only ZIP: dtbo.img intentionally not packaged
           ZIP="PulseX-stone-BakaSU-$(date +%Y%m%d).zip"
           zip -r9 "../$ZIP" . -x '*.zip'
           cd ..
