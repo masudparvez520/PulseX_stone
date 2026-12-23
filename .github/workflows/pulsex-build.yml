@@ -134,7 +134,7 @@ jobs:
           p = pathlib.Path('kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c')
           assert p.is_file(), f'Missing {p}'
           lines = p.read_text().splitlines(True)
-                hits = [i for i, line in enumerate(lines) if 'cam_res->dt.num_shared_pctrl_gpio' in line]
+              hits = [i for i, line in enumerate(lines) if 'cam_res->dt.num_shared_pctrl_gpio' in line]
           assert len(hits) == 1, f'Expected exactly 1 gpios-shared anchor, found {len(hits)}'
           i = hits[0]
           j = i - 2
