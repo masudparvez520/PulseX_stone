@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Cleanup disk
         run: |
@@ -117,34 +117,20 @@ jobs:
           EOF
           grep -E 'CONFIG_(LOCALVERSION|KSU)' arch/arm64/configs/stone_defconfig
 
-      - name: Get clang-r596125 (sparse)
+      - name: Get clang-r639965 latest (sparse, main-kernel)
         run: |
-          git clone --depth=1 --filter=blob:none --sparse \
+          git clone --depth=1 -b main-kernel --filter=blob:none --sparse \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
             clang-prebuilt
           cd clang-prebuilt
-          git sparse-checkout set clang-r596125
-          ls clang-r596125/bin/clang
-          du -sh clang-r596125
+          git sparse-checkout set clang-r639965
+          ls clang-r639965/bin/clang
+          du -sh clang-r639965
 
-      - name: Patch camera shared GPIOs force after DT parse
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          p = pathlib.Path('kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c')
-          s = p.read_text()
-          old = "\treturn 0;\n}\n\nstatic int cam_res_mgr_component_bind"
-          assert s.count(old) == 1, s.count(old)
-          t = chr(9)
-          new = chr(10).join([t+"cam_res->dt.shared_gpio[0] = 393;",t+"cam_res->dt.shared_gpio[1] = 406;",t+"cam_res->dt.shared_gpio[2] = 407;",t+"cam_res->dt.num_shared_gpio = 3;",t+"cam_res->dt.num_shared_pctrl_gpio = 0;",t+'CAM_INFO(CAM_RES, "Darkmoon PulseX forced gpios-shared 393,406,407");',"",t+"return 0;","}","","static int cam_res_mgr_component_bind"])
-          p.write_text(s.replace(old,new))
-          print('camera patch ok')
-          PY
-          grep -n -B2 -A2 'Darkmoon PulseX forced' kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
 
       - name: Build kernel
         run: |
-          export PATH="$PWD/clang-prebuilt/clang-r596125/bin:$PATH"
+          export PATH="$PWD/clang-prebuilt/clang-r639965/bin:$PATH"
           cd kernel
           make O=out ARCH=arm64 LLVM=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -183,7 +169,7 @@ jobs:
           echo "ZIP=$ZIP" >> "$GITHUB_ENV"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Darkmoon-PulseX
           path: ${{ env.ZIP }}
@@ -193,4 +179,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
-          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base 5.4.302) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0, Leica Portrait fix included. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base 5.4.302) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
