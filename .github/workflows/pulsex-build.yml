@@ -30,14 +30,14 @@ jobs:
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi zip python3
 
-      - name: Clone kernel (pinned Mayuresh @17 commit)
+      - name: Clone kernel (masudparvez520/kernel_xiaomi_stone_rebase lunaris-leica)
         run: |
           mkdir kernel
           cd kernel
           git init -q
-          git fetch --depth=1 https://github.com/mayuresh2543/kernel_xiaomi_stone 4a43685548d86f7cb1eef01f2446191cb05d8312
+          git fetch --depth=1 https://github.com/masudparvez520/kernel_xiaomi_stone_rebase lunaris-leica
           git checkout -q FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "4a43685548d86f7cb1eef01f2446191cb05d8312"
+          echo "Kernel commit: $(git rev-parse HEAD)"
           head -4 Makefile
 
       - name: Clone BakaSU (pinned v1.0.0 commit)
@@ -117,15 +117,15 @@ jobs:
           EOF
           grep -E 'CONFIG_(LOCALVERSION|KSU)' arch/arm64/configs/stone_defconfig
 
-      - name: Get clang-r596125 (sparse)
+      - name: Get clang-r639965 (sparse)
         run: |
           git clone --depth=1 --filter=blob:none --sparse \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
             clang-prebuilt
           cd clang-prebuilt
-          git sparse-checkout set clang-r596125
-          ls clang-r596125/bin/clang
-          du -sh clang-r596125
+          git sparse-checkout set clang-r639965
+          ls clang-r639965/bin/clang
+          du -sh clang-r639965
 
       - name: Patch camera shared GPIOs force after DT parse
         run: |
@@ -152,7 +152,7 @@ jobs:
 
       - name: Build kernel
         run: |
-          export PATH="$PWD/clang-prebuilt/clang-r596125/bin:$PATH"
+          export PATH="$PWD/clang-prebuilt/clang-r639965/bin:$PATH"
           cd kernel
           make O=out ARCH=arm64 LLVM=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
