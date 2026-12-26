@@ -135,6 +135,25 @@ jobs:
           sudo install -m 755 /tmp/mkdtimg /usr/local/bin/mkdtimg
           mkdtimg --help | head -5
 
+      - name: Fix htt_h2t QDF_STATUS return (latest clang Werror)
+        run: |
+          cd kernel
+          python3 - <<'PYEOF'
+          import pathlib, sys
+          p = pathlib.Path("drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c")
+          s = p.read_text()
+          old = "return A_ERROR; /* failure */"
+          new = "return QDF_STATUS_E_FAILURE; /* failure */"
+          n = s.count(old)
+          if n != 2:
+              print(f"FAIL htt_h2t.c: anchor found {n}x, expected 2x")
+              sys.exit(1)
+          p.write_text(s.replace(old, new))
+          print("OK htt_h2t.c: 2x A_ERROR -> QDF_STATUS_E_FAILURE")
+          PYEOF
+          grep -n 'return QDF_STATUS_E_FAILURE' drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+          ! grep -q 'return A_ERROR' drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+
       - name: Build kernel
         run: |
           export PATH="$PWD/clang-prebuilt/clang-r639965/bin:$PATH"
