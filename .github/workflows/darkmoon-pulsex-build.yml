@@ -67,7 +67,7 @@ jobs:
       - name: Apply SUSFS v2.4.0 backport patch
         run: |
           cd kernel
-          curl -fsSL -o /tmp/susfs-v2.4.0-backport-5.4.patch https://raw.githubusercontent.com/masudparvez520/PulseX_stone/main/patches/susfs-v2.4.0-backport-5.4.patch
+          curl -fsSL -o /tmp/susfs-v2.4.0-backport-5.4.patch https://raw.githubusercontent.com/masudparvez520/PulseX_stone/main/patches/susfs-v2.4.0-kami-5.4.patch
           git apply --check /tmp/susfs-v2.4.0-backport-5.4.patch
           git apply /tmp/susfs-v2.4.0-backport-5.4.patch
           grep -rn "SUSFS_VERSION" include/linux/susfs.h
