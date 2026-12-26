@@ -135,24 +135,36 @@ jobs:
           sudo install -m 755 /tmp/mkdtimg /usr/local/bin/mkdtimg
           mkdtimg --help | head -5
 
-      - name: Fix htt_h2t QDF_STATUS return (latest clang Werror)
+      - name: Fix QDF_STATUS returns (latest clang Werror)
         run: |
           cd kernel
           python3 - <<'PYEOF'
           import pathlib, sys
-          p = pathlib.Path("drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c")
-          s = p.read_text()
-          old = "return A_ERROR; /* failure */"
-          new = "return QDF_STATUS_E_FAILURE; /* failure */"
-          n = s.count(old)
-          if n != 2:
-              print(f"FAIL htt_h2t.c: anchor found {n}x, expected 2x")
-              sys.exit(1)
-          p.write_text(s.replace(old, new))
-          print("OK htt_h2t.c: 2x A_ERROR -> QDF_STATUS_E_FAILURE")
+          # Verified on pinned Kami commit: of 109 'return A_ERROR' in
+          # drivers/staging *.c, only these 3 are in QDF_STATUS functions
+          # (htt_h2t x2, ce_main hif_send_head x1); the rest are A_STATUS
+          # or int functions and must NOT be blanket-replaced.
+          fixes = [
+              ("drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c",
+               "return A_ERROR; /* failure */",
+               "return QDF_STATUS_E_FAILURE; /* failure */", 2),
+              ("drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c",
+               'hif_err("CE handle is null");\n\t\treturn A_ERROR;',
+               'hif_err("CE handle is null");\n\t\treturn QDF_STATUS_E_FAILURE;', 1),
+          ]
+          for path, old, new, count in fixes:
+              p = pathlib.Path(path); s = p.read_text()
+              n = s.count(old)
+              if n != count:
+                  print(f"FAIL {path}: anchor found {n}x, expected {count}x")
+                  sys.exit(1)
+              p.write_text(s.replace(old, new))
+              print(f"OK {path}: {count}x A_ERROR -> QDF_STATUS_E_FAILURE")
           PYEOF
           grep -n 'return QDF_STATUS_E_FAILURE' drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+          grep -n -B1 'return QDF_STATUS_E_FAILURE' drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c
           ! grep -q 'return A_ERROR' drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+          ! grep -q 'return A_ERROR' drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c
 
       - name: Build kernel
         run: |
