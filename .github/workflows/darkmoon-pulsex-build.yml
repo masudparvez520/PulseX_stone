@@ -1,0 +1,196 @@
+name: Darkmoon PulseX Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Cleanup disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Add swap (full LTO link)
+        run: |
+          sudo fallocate -l 16G /swapfile2 || sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2
+          sudo swapon /swapfile2
+          free -h
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi zip python3
+
+      - name: Clone kernel (pinned Kami fork @16 commit)
+        run: |
+          mkdir kernel
+          cd kernel
+          git init -q
+          git fetch --depth=1 https://github.com/masudparvez520/kernel_xiaomi_stone 9e1129d71e037994aa29905d8e17e72bb6a7071d
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "9e1129d71e037994aa29905d8e17e72bb6a7071d"
+          head -4 Makefile
+
+      - name: Clone BakaSU (pinned v1.0.0 commit)
+        run: |
+          git clone https://github.com/Baka-SU/BakaSU kernel/KernelSU
+          cd kernel/KernelSU
+          git checkout 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
+          test "$(git rev-parse HEAD)" = "5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac"
+
+      - name: Integrate BakaSU (setup.sh effects, done manually)
+        run: |
+          cd kernel
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          grep -q kernelsu drivers/Makefile || \
+            printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
+            sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -n kernelsu drivers/Makefile drivers/Kconfig
+
+      - name: Set BakaSU kernel_umount default OFF
+        working-directory: kernel
+        run: |
+          f=drivers/kernelsu/feature/kernel_umount.c
+          test "$(grep -c 'static bool ksu_kernel_umount_enabled = true;' "$f")" = 1
+          sed -i 's/static bool ksu_kernel_umount_enabled = true;/static bool ksu_kernel_umount_enabled = false;/' "$f"
+          grep -Fx 'static bool ksu_kernel_umount_enabled = false;' "$f"
+      - name: Apply SUSFS v2.4.0 backport patch
+        run: |
+          cd kernel
+          curl -fsSL -o /tmp/susfs-v2.4.0-backport-5.4.patch https://raw.githubusercontent.com/masudparvez520/PulseX_stone/main/patches/susfs-v2.4.0-backport-5.4.patch
+          git apply --check /tmp/susfs-v2.4.0-backport-5.4.patch
+          git apply /tmp/susfs-v2.4.0-backport-5.4.patch
+          grep -rn "SUSFS_VERSION" include/linux/susfs.h
+          python3 - <<'PYEOF'
+          import pathlib, sys
+          def patch(path, old, new, count=1):
+              p = pathlib.Path(path); s = p.read_text()
+              n = s.count(old)
+              if n != count:
+                  print(f"FAIL {path}: anchor found {n}x, expected {count}x:\n{old[:120]}")
+                  sys.exit(1)
+              p.write_text(s.replace(old, new))
+              print(f"OK {path}")
+          # ---- SELinux de-static (KALLSYMS_ALL is off) ----
+          patch("security/selinux/selinuxfs.c",
+                "static ssize_t (*const write_op[])",
+                "ssize_t (*const write_op[])")
+          patch("security/selinux/selinuxfs.c",
+                "static const struct file_operations sel_handle_status_ops",
+                "const struct file_operations sel_handle_status_ops")
+          patch("security/selinux/hooks.c",
+                "static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);",
+                "int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry);")
+          patch("security/selinux/hooks.c",
+                "static int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)\n{",
+                "int inode_doinit_with_dentry(struct inode *inode, struct dentry *opt_dentry)\n{")
+          patch("security/selinux/hooks.c",
+                "static int selinux_inode_setxattr(struct dentry *dentry, const char *name,",
+                "int selinux_inode_setxattr(struct dentry *dentry, const char *name,")
+          patch("security/selinux/ss/services.c",
+                "static void security_dump_masked_av(struct policydb *policydb,",
+                "void security_dump_masked_av(struct policydb *policydb,")
+          patch("security/selinux/ss/services.c",
+                "static void context_struct_compute_av(struct policydb *policydb,",
+                "void context_struct_compute_av(struct policydb *policydb,", count=2)
+          print("ALL PATCHES OK")
+          PYEOF
+
+      - name: Defconfig (KSU + localversion)
+        run: |
+          cd kernel
+          sed -i 's/CONFIG_LOCALVERSION="-Darkmoon-Reborn"/CONFIG_LOCALVERSION="-Darkmoon-PulseX"/' \
+            arch/arm64/configs/stone_defconfig
+          cat >> arch/arm64/configs/stone_defconfig <<'EOF'
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          EOF
+          grep -E 'CONFIG_(LOCALVERSION|KSU)' arch/arm64/configs/stone_defconfig
+
+      - name: Get clang-r596125 (sparse)
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            clang-prebuilt
+          cd clang-prebuilt
+          git sparse-checkout set clang-r596125
+          ls clang-r596125/bin/clang
+          du -sh clang-r596125
+
+      - name: Patch camera shared GPIOs force after DT parse
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c')
+          s = p.read_text()
+          old = "\treturn 0;\n}\n\nstatic int cam_res_mgr_component_bind"
+          assert s.count(old) == 1, s.count(old)
+          t = chr(9)
+          new = chr(10).join([t+"cam_res->dt.shared_gpio[0] = 393;",t+"cam_res->dt.shared_gpio[1] = 406;",t+"cam_res->dt.shared_gpio[2] = 407;",t+"cam_res->dt.num_shared_gpio = 3;",t+"cam_res->dt.num_shared_pctrl_gpio = 0;",t+'CAM_INFO(CAM_RES, "Darkmoon PulseX forced gpios-shared 393,406,407");',"",t+"return 0;","}","","static int cam_res_mgr_component_bind"])
+          p.write_text(s.replace(old,new))
+          print('camera patch ok')
+          PY
+          grep -n -B2 -A2 'Darkmoon PulseX forced' kernel/techpack/camera/drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.c
+
+      - name: Build kernel
+        run: |
+          export PATH="$PWD/clang-prebuilt/clang-r596125/bin:$PATH"
+          cd kernel
+          make O=out ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            stone_defconfig
+          grep -q '^CONFIG_KSU_SUSFS=y' out/.config
+          grep -E 'CONFIG_(KSU|KSU_SUSFS|LOCALVERSION)=' out/.config
+          make O=out ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            -j4 Image dtbo.img
+          ls -lh out/arch/arm64/boot/Image out/arch/arm64/boot/dtbo.img
+
+      - name: Package AnyKernel3
+        run: |
+          git clone https://github.com/osm0sis/AnyKernel3 ak3
+          cd ak3
+          git checkout 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          rm -rf .git
+          sed -i \
+            -e 's|^kernel.string=.*|kernel.string=Darkmoon PulseX by @Parvez52|' \
+            -e 's|^device.name1=.*|device.name1=stone|' \
+            -e 's|^device.name2=.*|device.name2=sunstone|' \
+            -e 's|^device.name3=.*|device.name3=moonstone|' \
+            -e 's|^device.name4=.*|device.name4=|' \
+            -e 's|^BLOCK=.*;|BLOCK=boot;|' \
+            -e 's|^IS_SLOT_DEVICE=.*;|IS_SLOT_DEVICE=1;|' \
+            anykernel.sh
+          grep -E 'kernel.string|device.name|BLOCK=|IS_SLOT' anykernel.sh
+          cp ../kernel/out/arch/arm64/boot/Image .
+          rm -f dtbo.img  # boot-only ZIP: dtbo.img intentionally not packaged
+          ZIP="Darkmoon-PulseX-stone-BakaSU-$(date +%Y%m%d).zip"
+          zip -r9 "../$ZIP" . -x '*.zip'
+          cd ..
+          ls -lh "$ZIP" && md5sum "$ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Darkmoon-PulseX
+          path: ${{ env.ZIP }}
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base 5.4.302) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0, Leica Portrait fix included. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
