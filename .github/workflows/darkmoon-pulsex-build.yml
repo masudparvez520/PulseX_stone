@@ -218,4 +218,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
-          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base 5.4.302) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base merged to Linux 5.4.305 (OpenELA)) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
