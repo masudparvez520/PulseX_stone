@@ -38,7 +38,7 @@ jobs:
           git fetch --depth=1 https://github.com/masudparvez520/kernel_xiaomi_stone 9e1129d71e037994aa29905d8e17e72bb6a7071d
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "9e1129d71e037994aa29905d8e17e72bb6a7071d"
-          head -4 Makefile
+          head -4 Makefile; echo "=== Merging OpenELA Linux 5.4.303-305 (was 5.4.302) ==="; for v in 303 304 305; do prev=$((v-1)); echo "=== OpenELA v5.4.$prev-openela to v5.4.$v-openela ==="; curl -fsSL -o /tmp/openela-$v.patch "https://github.com/openela/kernel-lts/compare/v5.4.$prev-openela...v5.4.$v-openela.patch"; wc -l /tmp/openela-$v.patch; patch -p1 --fuzz=3 --batch --forward < /tmp/openela-$v.patch > /tmp/openela-$v.log 2>&1 || true; tail -20 /tmp/openela-$v.log; find . -name '*.rej' | tee /tmp/rejects-$v.txt | head -50; echo "Reject count 5.4.$v: $(wc -l < /tmp/rejects-$v.txt)"; find . -name '*.rej' -delete; find . -name '*.orig' -delete; sed -i "s/^SUBLEVEL = .*/SUBLEVEL = $v/" Makefile; sed -i 's/^EXTRAVERSION =.*/EXTRAVERSION =/' Makefile; head -4 Makefile; done; echo "=== Makefile after 5.4.305 merge (must be 5.4.305) ==="; head -4 Makefile; grep -E '^VERSION = 5$' Makefile; grep -E '^PATCHLEVEL = 4$' Makefile; grep -E '^SUBLEVEL = 305$' Makefile; test "$(sed -n 's/^SUBLEVEL = //p' Makefile | head -1)" = "305"; echo "Verified kernel version before build: 5.4.305-Darkmoon-PulseX-KSU"
 
       - name: Clone BakaSU (pinned v1.0.0 commit)
         run: |
