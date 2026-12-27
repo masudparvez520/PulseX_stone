@@ -190,7 +190,7 @@ jobs:
           git checkout 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
           rm -rf .git
           sed -i \
-            -e 's|^kernel.string=.*|kernel.string=Darkmoon PulseX by @Parvez52|' \
+            -e 's|^kernel.string=.*|kernel.string=Darkmoon-PulseX-KSU by @Parvez52|' \
             -e 's|^device.name1=.*|device.name1=stone|' \
             -e 's|^device.name2=.*|device.name2=sunstone|' \
             -e 's|^device.name3=.*|device.name3=moonstone|' \
