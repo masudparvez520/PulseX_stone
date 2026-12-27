@@ -65,6 +65,7 @@ jobs:
           sed -i 's/static bool ksu_kernel_umount_enabled = true;/static bool ksu_kernel_umount_enabled = false;/' "$f"
           grep -Fx 'static bool ksu_kernel_umount_enabled = false;' "$f"
       - name: Apply SUSFS v2.4.0 backport patch
+          if: false
         run: |
           cd kernel
           curl -fsSL -o /tmp/susfs-v2.4.0-backport-5.4.patch https://raw.githubusercontent.com/masudparvez520/PulseX_stone/main/patches/susfs-v2.4.0-kami-5.4.patch
