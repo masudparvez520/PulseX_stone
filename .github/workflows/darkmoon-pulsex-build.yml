@@ -35,10 +35,10 @@ jobs:
           mkdir kernel
           cd kernel
           git init -q
-          git fetch --depth=1 https://github.com/masudparvez520/kernel_xiaomi_stone 9e1129d71e037994aa29905d8e17e72bb6a7071d
+          git fetch --depth=1 https://github.com/masudparvez520/kernel_xiaomi_stone 59276a24e8feb2146298e39a5f5a50dd0643c647
           git checkout -q FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "9e1129d71e037994aa29905d8e17e72bb6a7071d"
-          head -4 Makefile; echo "=== Merging OpenELA Linux 5.4.303-305 (was 5.4.302) ==="; cp net/core/sock.c /tmp/sock.c.orig; for v in 303 304 305; do prev=$((v-1)); echo "=== OpenELA v5.4.$prev-openela to v5.4.$v-openela ==="; curl -fsSL -o /tmp/openela-$v.patch "https://github.com/openela/kernel-lts/compare/v5.4.$prev-openela...v5.4.$v-openela.patch"; wc -l /tmp/openela-$v.patch; patch -p1 --fuzz=3 --batch --forward < /tmp/openela-$v.patch > /tmp/openela-$v.log 2>&1 || true; tail -20 /tmp/openela-$v.log; find . -name '*.rej' | tee /tmp/rejects-$v.txt | head -50; echo "Reject count 5.4.$v: $(wc -l < /tmp/rejects-$v.txt)"; find . -name '*.rej' -delete; find . -name '*.orig' -delete; sed -i "s/^SUBLEVEL = .*/SUBLEVEL = $v/" Makefile; sed -i 's/^EXTRAVERSION =.*/EXTRAVERSION =/' Makefile; head -4 Makefile; done; echo "=== Makefile after 5.4.305 merge (must be 5.4.305) ==="; head -4 Makefile; grep -E '^VERSION = 5$' Makefile; grep -E '^PATCHLEVEL = 4$' Makefile; grep -E '^SUBLEVEL = 305$' Makefile; test "$(sed -n 's/^SUBLEVEL = //p' Makefile | head -1)" = "305"; sed -i 's/err = f2fs_enable_checkpoint(sbi);/f2fs_enable_checkpoint(sbi);/g' fs/f2fs/super.c; grep -n f2fs_enable_checkpoint fs/f2fs/super.c; cp /tmp/sock.c.orig net/core/sock.c; curl -fsSL -o net/ipv4/ip_fragment.c https://raw.githubusercontent.com/openela/kernel-lts/v5.4.305-openela/net/ipv4/ip_fragment.c; curl -fsSL -o net/netfilter/nf_nat_sip.c https://raw.githubusercontent.com/openela/kernel-lts/v5.4.305-openela/net/netfilter/nf_nat_sip.c; sed -n '1825,1845p' net/core/sock.c; echo "Verified kernel version before build: 5.4.305-Darkmoon-PulseX-KSU"
+          test "$(git rev-parse HEAD)" = "59276a24e8feb2146298e39a5f5a50dd0643c647"
+          head -4 Makefile; grep -E '^SUBLEVEL = 305' Makefile
 
       - name: Clone BakaSU (pinned v1.0.0 commit)
         run: |
@@ -218,4 +218,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$(date +%Y%m%d)-${{ github.run_number }}"
-          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base merged to Linux 5.4.305 (OpenELA)) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
+          gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" --title "Darkmoon PulseX $TAG" --notes "Darkmoon PulseX kernel (Kami base, Linux 5.4.305 (OpenELA), Leica camera fix included) for stone/moonstone (Redmi Note 12 5G) by @Parvez52. BakaSU v1.0.0 built-in with SUSFS v2.4.0. Flash the AnyKernel3 zip in recovery. Keep a boot backup before flashing."
